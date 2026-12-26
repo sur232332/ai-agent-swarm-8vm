@@ -47,7 +47,8 @@ def online():
     raw = gemini.ask(
         f"Request: {PROMPT}\nYou are designer {VM} of 8; make variant {VM} clearly different from a default answer while obeying the request.\n"
         'If the request is a car, return {"kind":"car","style":one of ' + str(list(STYLES)) + ', "paint":"#rrggbb", '
-        "and optionally length, width, height, wheelbase, wheel_radius in metres. Typical values: "
+        f"If the request names no body type use {list(STYLES)[(VM - 1) % len(STYLES)]!r}, if it names no colour stay near {COLORS[VM - 1]}. "
+        "Add, only if the request needs it, length, width, height, wheelbase, wheel_radius in metres. Typical values: "
         + json.dumps({k: {d: parameters(k)[d] for d in DIMS} for k in STYLES}) + "}.\n"
         'Otherwise return {"kind":"prop","brief":"detailed modelling brief: parts, real dimensions in metres, PBR materials"}.', as_json=True)
     if raw.get("kind") == "car":
