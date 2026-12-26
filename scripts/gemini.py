@@ -46,9 +46,9 @@ def ask(prompt, system=None, as_json=False):
         for attempt in range(ATTEMPTS):
             try:
                 text = _call(model, body)
-                if not as_json:
-                    return text
-                return json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip()))
+                result = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())) if as_json else text
+                print(f"[gemini] answered by {model}, try {attempt + 1}, {len(text)} chars", flush=True)
+                return result
             except urllib.error.HTTPError as e:
                 detail = e.read().decode(errors="replace")
                 last = f"{model}: HTTP {e.code} {detail[:300]}"
