@@ -157,7 +157,7 @@ skin = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [tuple(p.vertice
 parts = []
 
 
-def patch(name, mat, origin, direction, nu=24, nv=8, lift=.004):
+def patch(name, mat, origin, direction, nu=24, nv=8, lift=.007):
     """Grid of rays origin(u, v) onto the skin -> a separate surface just above the paint with exact edges."""
     b = bmesh.new()
     grid = []

@@ -39,6 +39,7 @@ export PYTHONPATH="$PWD"
 # v0.0.2 hard-codes 0.0.0.0:8001 for the browser service; move it to our free port on loopback.
 sed -i "s/port=8001/port=$MCP_PORT/; s/host=\"0.0.0.0\"/host=\"127.0.0.1\"/" browser_controller/launcher.py
 grep -q "port=$MCP_PORT" browser_controller/launcher.py
+"$W/ctl/bin/python" "$S/noca_x11_ready.py"
 COMPUTER_INTERACTION_HOST=127.0.0.1 COMPUTER_INTERACTION_PORT="$MAIN_PORT" "$W/ctl/bin/python" -m computer_controller.run_server >"$W/computer.log" 2>&1 &
 BROWSER_EXECUTABLE_PATH="$CHROME" BROWSER_CDP_URL="http://127.0.0.1:$SANDBOX_PORT" CDP_HOST=127.0.0.1 CDP_PORT="$SANDBOX_PORT" NOCA_BROWSER_ROOT="$W/browser" \
   "$W/ctl/bin/python" browser_controller/launcher.py >"$W/browser.log" 2>&1 &
