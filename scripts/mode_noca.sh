@@ -4,7 +4,7 @@
 set -euo pipefail
 OUT="$PWD/output/vm_${VM_ID}"; S="$PWD/scripts"; W="$RUNNER_TEMP/noca"; mkdir -p "$W/cred"
 sudo apt-get update -qq
-sudo apt-get install -y -qq xvfb openbox x11-utils dbus-x11 at-spi2-core scrot libgirepository1.0-dev >/dev/null
+sudo apt-get install -y -qq xvfb xauth openbox x11-utils dbus-x11 at-spi2-core scrot libgirepository1.0-dev >/dev/null
 git clone -q --depth 1 --branch v0.0.2 https://github.com/NVIDIA/NOCA.git "$W/src"
 uv venv -q --python 3.12 "$W/ctl"
 uv pip install -q --python "$W/ctl/bin/python" -r "$W/src/controllers/requirements.txt"
@@ -18,7 +18,10 @@ umask 022
 
 KEY="${GEMINI_API_KEY:-}"; unset GEMINI_API_KEY     # the desktop and its services never see the key
 export DISPLAY=:77 XDG_SESSION_TYPE=x11
-Xvfb :77 -screen 0 1280x800x24 -nolisten tcp >"$W/xvfb.log" 2>&1 &
+# python-xlib refuses to connect without an Xauthority file, so create a real cookie.
+export XAUTHORITY="$W/cred/xauthority"
+(umask 077; touch "$XAUTHORITY"; xauth -q add :77 . "$(openssl rand -hex 16)")
+Xvfb :77 -screen 0 1280x800x24 -nolisten tcp -auth "$XAUTHORITY" >"$W/xvfb.log" 2>&1 &
 sleep 2
 eval "$(dbus-launch --sh-syntax)"
 openbox >"$W/openbox.log" 2>&1 &
