@@ -4,7 +4,7 @@
 set -euo pipefail
 OUT="$PWD/output/vm_${VM_ID}"; S="$PWD/scripts"; W="$RUNNER_TEMP/noca"; mkdir -p "$W/cred"
 sudo apt-get update -qq
-sudo apt-get install -y -qq xvfb openbox xterm xdotool dbus-x11 at-spi2-core scrot libgirepository1.0-dev >/dev/null
+sudo apt-get install -y -qq xvfb openbox x11-utils dbus-x11 at-spi2-core scrot libgirepository1.0-dev >/dev/null
 git clone -q --depth 1 --branch v0.0.2 https://github.com/NVIDIA/NOCA.git "$W/src"
 uv venv -q --python 3.12 "$W/ctl"
 uv pip install -q --python "$W/ctl/bin/python" -r "$W/src/controllers/requirements.txt"
@@ -22,6 +22,12 @@ Xvfb :77 -screen 0 1280x800x24 -nolisten tcp >"$W/xvfb.log" 2>&1 &
 sleep 2
 eval "$(dbus-launch --sh-syntax)"
 openbox >"$W/openbox.log" 2>&1 &
+# NOCA probes the window manager only once at start-up, so it must be ready first.
+for i in $(seq 30); do
+  xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id' && break
+  [ "$i" = 30 ] && { echo "::error::openbox did not start"; exit 1; }
+  sleep 1
+done
 CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)
 "$CHROME" --user-data-dir="$W/profile" --no-first-run --no-default-browser-check --disable-gpu --disable-dev-shm-usage --password-store=basic \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port="$SANDBOX_PORT" --window-size=1280,800 about:blank >"$W/chrome.log" 2>&1 &

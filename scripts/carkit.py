@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy  # must be loaded before bmesh
 import bmesh
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 import bl_common as bl
 
@@ -58,52 +59,29 @@ def bottom(s):
     return G + curve([(0, .1), (.08, .02), (.5, 0), (.92, .03), (1, .14)], s)
 
 
-def section(s, n=22):
-    """Right half outline, bottom centre -> top centre."""
-    w, z0, z1, zb = half_width(s), bottom(s), top(s), min(belt(s), top(s))
-    cabin = z1 > zb + .03
-    pts = []
-    low = n // 2 + 2
-    body_top = zb if cabin else z1
-    for i in range(low + 1):
-        a = -math.pi / 2 + (math.pi / 2 if cabin else math.pi) * i / low * (1.12 if cabin else 1)
-        a = min(a, math.pi / 2)
-        c, q = max(math.cos(a), 0), math.sin(a)
-        x = w * c ** (2 / SQ)
-        z = (z0 + body_top) / 2 + (body_top - z0) / 2 * math.copysign(abs(q) ** (2 / SQ), q)
-        if cabin and a > 0:
-            z = max(z, (z0 + body_top) / 2)
-        pts.append((x, z))
-    if cabin:
-        # shoulder, inset glasshouse with tumblehome, crowned roof
-        pts = pts[:-2]
-        up = n - low + 2
-        inset = w * .93
-        roof_w = w * (.93 - .25 * (z1 - zb) / max(H - zb, .2))
-        pts += [(w * .985, zb - .03), (inset, zb)]
-        side = up * 2 // 3
-        for i in range(1, side + 1):
-            t = i / side
-            pts.append((inset + (roof_w - inset) * t ** 1.25, zb + (z1 - .05 - zb) * t))
-        for i in range(1, up - side + 1):
-            t = i / (up - side)
-            pts.append((roof_w * math.cos(t * math.pi / 2) ** .8 if t < 1 else 0, z1 - .05 + .05 * math.sin(t * math.pi / 2)))
-    pts[0], pts[-1] = (0, z0), (0, z1)
+def cabin(s):
+    """Belt height, shoulder half-width, roof-rail half-width and rail height at station s."""
+    w, z1 = half_width(s), top(s)
+    zb = min(belt(s), z1 - .045)
+    rail = z1 - min(.055, (z1 - zb) * .6)
+    return w, zb, w * .93, w * (.93 - .25 * (rail - zb) / max(H - zb, .2)), rail, z1
+
+
+def section(s):
+    """Right half outline, bottom centre -> top centre; same point count everywhere, so feature lines stay clean."""
+    w, zb, inset, rail_w, rail, z1 = cabin(s)
+    z0 = bottom(s)
+    mid = z0 + (zb - z0) * .42
+    pts = [(0, z0)]
+    for i in range(1, 11):
+        a = -math.pi / 2 * (1 - i / 10)
+        pts.append((w * math.cos(a) ** (2 / SQ) if i < 10 else w, mid - (mid - z0) * abs(math.sin(a)) ** (2 / SQ)))
+    pts += [(w * (1 - .012 * t * t), mid + (zb - .06 - mid) * t) for t in (.25, .5, .75, 1)]
+    pts += [(w * .978, zb - .03), (w * .96, zb - .01), (inset, zb)]
+    pts += [(inset + (rail_w - inset) * t ** 1.25, zb + (rail - zb) * t) for t in (i / 7 for i in range(1, 8))]
+    pts += [(rail_w * math.cos(t * math.pi / 2) ** .8 if t < 1 else 0, rail + (z1 - rail) * math.sin(t * math.pi / 2))
+            for t in (i / 9 for i in range(1, 10))]
     return pts
-
-
-def resample(pts, n):
-    d = [0]
-    for a, b in zip(pts, pts[1:]):
-        d.append(d[-1] + math.dist(a, b))
-    res, j = [], 0
-    for i in range(n):
-        t = d[-1] * i / (n - 1)
-        while j < len(d) - 2 and d[j + 1] < t:
-            j += 1
-        k = (t - d[j]) / max(d[j + 1] - d[j], 1e-9)
-        res.append(tuple(pts[j][m] + (pts[j + 1][m] - pts[j][m]) * k for m in (0, 1)))
-    return res
 
 
 bl.reset()
@@ -116,12 +94,12 @@ chrome = bl.material("Chrome", (.75, .75, .77), .12, 1)
 rubber = bl.material("Tire_Rubber", (.018, .018, .018), .85)
 MATS = [paint, glass, trim, head, tail, chrome]
 
-NS, NP = 96, 34
+NS = 110
 bm = bmesh.new()
 rings = []
 for i in range(NS):
     s = i / (NS - 1)
-    half = resample(section(s), NP)
+    half = section(s)
     y = L / 2 - s * L
     bow = lambda x: .1 * (abs(x) / (W / 2)) ** 2 * (smooth(1, 0, s / .12) - smooth(0, 1, (s - .9) / .1))  # rounded nose/tail
     ring = [bm.verts.new((x, y - bow(x), z)) for x, z in half]
@@ -168,35 +146,78 @@ for m in list(body.modifiers):
 for o in cutters:
     bpy.data.objects.remove(o, do_unlink=True)
 
-# Paint regions on the single skin
 me = body.data
 slot = {m.name: i for i, m in enumerate(me.materials)}
-pillar = (RS + RE) / 2
 for p in me.polygons:
-    p.use_smooth = True
-    if me.materials[p.material_index].name == trim.name:
-        continue
-    c, n = p.center, p.normal
-    s = .5 - c.y / L
-    x = abs(c.x) / (W / 2)
-    kind = paint
-    if WS < s < RW and c.z > belt(s) + .035:
-        height = (c.z - belt(s)) / max(H - belt(s), .1)
-        is_side = abs(n.x) > .55
-        if is_side and height < .84 and RS - .1 < s < RE + .1 and abs(s - pillar) > .009:
-            kind = glass
-        elif not is_side and n.z < .93 and height < .86 and x < .72 and (s < RS or s > RE):
-            kind = glass
-    elif c.z < G + .1:
-        kind = trim
-    elif s < .06 and n.y > .3:
-        if HOOD - .3 < c.z < HOOD - .17:
-            kind = head if x > .5 else trim
-        elif c.z < G + .24 and x < .7:
-            kind = trim
-    elif s > .955 and n.y < -.3 and TRUNK - .34 < c.z < TRUNK - .18 and x > .45:
-        kind = tail
-    p.material_index = slot[kind.name]
+    p.use_smooth = abs(p.normal.y) < .97
+    if p.material_index != slot[trim.name] and p.center.z < G + .085 and abs(p.normal.y) < .5:
+        p.material_index = slot[trim.name]
+
+skin = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [tuple(p.vertices) for p in me.polygons])
+parts = []
+
+
+def patch(name, mat, origin, direction, nu=24, nv=8, lift=.004):
+    """Grid of rays origin(u, v) onto the skin -> a separate surface just above the paint with exact edges."""
+    b = bmesh.new()
+    grid = []
+    for i in range(nu + 1):
+        row = []
+        for j in range(nv + 1):
+            hit, normal, _, _ = skin.ray_cast(Vector(origin(i / nu, j / nv)), Vector(direction))
+            if hit is None:
+                raise SystemExit(f"{name}: patch misses the body")
+            if normal.dot(Vector(direction)) > 0:
+                normal = -normal
+            row.append(b.verts.new(hit + normal * lift))
+        grid.append(row)
+    for r0, r1 in zip(grid, grid[1:]):
+        for j in range(nv):
+            f = b.faces.new((r0[j], r1[j], r1[j + 1], r0[j + 1]))
+            f.smooth = True
+            f.normal_update()
+            if f.normal.dot(Vector(direction)) > 0:
+                f.normal_flip()
+    m = bpy.data.meshes.new(name)
+    b.to_mesh(m)
+    b.free()
+    m.materials.append(mat)
+    o = bpy.data.objects.new(name, m)
+    bpy.context.collection.objects.link(o)
+    parts.append(o)
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def side_limits(s):
+    _, zb, _, _, rail, _ = cabin(s)
+    return zb + .035, rail - .03
+
+
+sill = [i / 400 for i in range(401) if side_limits(i / 400)[1] - side_limits(i / 400)[0] > .035]
+s0, s1, post = sill[0] + .012, sill[-1] - .012, lerp(sill[0], sill[-1], .5)
+for sx in (-1, 1):
+    for name, a, b_ in (("Glass_Front", s0, post - .008), ("Glass_Rear", post + .008, s1)):
+        def ray(u, v, a=a, b_=b_, sx=sx):
+            st = lerp(a, b_, u)
+            z0, z1 = side_limits(st)
+            return sx * 3, L / 2 - st * L, lerp(z0, z1, v)
+        patch(name, glass, ray, (-sx, 0, 0), 28, 8)
+for name, a, b_ in (("Windscreen", WS + .012, RS - .008), ("Rear_Window", RE + .012, RW - .012)):
+    def ray(u, v, a=a, b_=b_):
+        st = lerp(a, b_, v)
+        return (u * 2 - 1) * (cabin(st)[3] - .05), L / 2 - st * L, 4
+    patch(name, glass, ray, (0, 0, -1), 24, 12)
+
+band = lambda x0, x1, z0, z1, y: (lambda u, v: (lerp(x0, x1, u) * W / 2, y, lerp(z0, z1, v)))
+nose, back = G + (HOOD - .2 - G), TRUNK - .12
+patch("Grille", trim, band(-.42, .42, nose - .15, nose - .05, L), (0, -1, 0), 20, 4)
+patch("Intake", trim, band(-.55, .55, G + .13, G + .23, L), (0, -1, 0), 20, 4)
+for sx in (-1, 1):
+    patch("Headlight", head, band(sx * .47, sx * .76, nose - .16, nose - .04, L), (0, -1, 0), 12, 5)
+    patch("Taillight", tail, band(sx * .46, sx * .78, back - .2, back - .07, -L), (0, 1, 0), 12, 5)
 
 
 def lathe(name, profile, mats, seg=40):
@@ -265,9 +286,26 @@ def rounded(name, size, loc, mat, bevel=.02):
     return o
 
 
-ym = L / 2 - (WS + .075) * L
-parts = [rounded("Mirror", (.17, .09, .11), (sx * (half_width(WS + .07) + .05), ym, belt(WS) + .06), paint, .035) for sx in (-1, 1)]
-parts += [rounded("Plate", (.5, .02, .11), (0, y, z), chrome, .008) for y, z in ((L / 2 + .003, G + .3), (-L / 2 - .003, TRUNK - .42))]
+def mirror(sx):
+    st = s0 + .02
+    b = bmesh.new()
+    bmesh.ops.create_uvsphere(b, u_segments=20, v_segments=12, radius=1, matrix=Matrix.Diagonal((.095, .055, .062, 1)))
+    m = bpy.data.meshes.new("Mirror")
+    b.to_mesh(m)
+    b.free()
+    m.materials.append(paint)
+    for p in m.polygons:
+        p.use_smooth = True
+    o = bpy.data.objects.new("Mirror", m)
+    o.location = (sx * (cabin(st)[2] + .075), L / 2 - st * L, cabin(st)[1] + .055)
+    bpy.context.collection.objects.link(o)
+    return o
+
+
+parts += [mirror(-1), mirror(1)]
+for sy, z in ((1, G + .3), (-1, back - .32)):
+    hit = skin.ray_cast(Vector((0, sy * L, z)), Vector((0, -sy, 0)))[0]
+    parts.append(rounded("Plate", (.5, .02, .11), (0, hit.y + sy * .008, z), chrome, .008))
 bpy.ops.object.select_all(action="DESELECT")
 for o in parts:
     o.select_set(True)

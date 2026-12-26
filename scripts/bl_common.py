@@ -72,7 +72,7 @@ def preview(path):
         extras.append(o)
         return o
 
-    cam = add("Cam", bpy.data.cameras.new("Cam"), c + Vector((.75, .95, .42)) * size)
+    cam = add("Cam", bpy.data.cameras.new("Cam"), c + Vector((.95, 1.2, .5)) * size)
     cam.data.lens = 50
     cam.data.clip_end = size * 20
     cam.rotation_euler = (c - cam.location).to_track_quat("-Z", "Y").to_euler()

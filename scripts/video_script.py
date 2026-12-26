@@ -18,7 +18,7 @@ if gemini.available():
     title = str(d["title"])[:60]
 else:
     parts = [p.strip() for p in re.split(r"(?<=[.!?։])\s+", PROMPT) if p.strip()][:8]
-    title = parts[0][:60]
+    title = parts[0] if len(parts[0]) <= 45 else "Sur Tech Info"
     scenes = [{"heading": " ".join(p.split()[:4])[:40], "text": p} for p in parts]
 if not scenes:
     sys.exit("empty script")
