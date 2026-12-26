@@ -1,9 +1,11 @@
 """Clean an image-to-3D mesh: stand it on the ground, limit triangles, export. Usage: finish_mesh.py in.glb out_prefix"""
+import math
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy
+from mathutils import Matrix
 
 import bl_common as bl
 
@@ -22,9 +24,19 @@ for o in objs:
         o.data.materials.append(m)
     for p in o.data.polygons:
         p.use_smooth = True
+# TripoSR writes Z-up, front = +X, but GLB import assumes Y-up: undo that and turn the front to +Y.
+upright = Matrix.Rotation(math.pi / 2, 4, "Z") @ Matrix.Rotation(-math.pi / 2, 4, "X")
+for o in objs:
+    world = o.matrix_world.copy()
+    o.parent = None
+    o.matrix_world = Matrix.Identity(4)
+    o.data.transform(upright @ world)
+for o in list(bpy.context.scene.objects):
+    if o not in objs:
+        bpy.data.objects.remove(o, do_unlink=True)
+bpy.context.view_layer.update()
 lo, hi = bl.bounds(objs)
 for o in objs:
-    if o.parent is None:
-        o.location -= type(lo)(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))
+    o.data.transform(Matrix.Translation((-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, -lo.z)))
 bpy.context.view_layer.update()
 bl.finish(sys.argv[2], {"source": "TripoSR"})
