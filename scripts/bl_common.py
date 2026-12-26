@@ -1,0 +1,128 @@
+"""Shared Blender helpers: materials, triangle counts, preview render, LODs, GLB export."""
+import json
+import math
+import sys
+
+import bpy
+from mathutils import Vector
+
+MAX_LOD0, MAX_LOD1 = 38000, 20000
+
+
+def reset():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def material(name, color, rough=.5, metal=0., coat=0., emit=0.):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    b.inputs["Base Color"].default_value = (*color, 1)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Metallic"].default_value = metal
+    b.inputs["Coat Weight"].default_value = coat
+    b.inputs["Coat Roughness"].default_value = .03
+    if emit:
+        b.inputs["Emission Color"].default_value = (*color, 1)
+        b.inputs["Emission Strength"].default_value = emit
+    return m
+
+
+def meshes():
+    return [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.endswith("-col")]
+
+
+def tris(objs):
+    dg = bpy.context.evaluated_depsgraph_get()
+    total = 0
+    for o in objs:
+        me = o.evaluated_get(dg).to_mesh()
+        total += sum(len(p.vertices) - 2 for p in me.polygons)
+    return total
+
+
+def bounds(objs):
+    pts = [o.matrix_world @ Vector(c) for o in objs for c in o.bound_box]
+    return Vector(map(min, zip(*pts))), Vector(map(max, zip(*pts)))
+
+
+def decimate(objs, target):
+    have = tris(objs)
+    if have > target:
+        for o in objs:
+            if tris([o]) > 200:
+                o.modifiers.new("LOD", "DECIMATE").ratio = target / have * .97
+    bpy.context.view_layer.update()
+
+
+def export(path):
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_apply=True, export_yup=True)
+
+
+def preview(path):
+    lo, hi = bounds(meshes())
+    c, size = (lo + hi) / 2, max((hi - lo).length, .01)
+    sc = bpy.context.scene
+    extras = []
+
+    def add(name, data, loc):
+        o = bpy.data.objects.new(name, data)
+        o.location = loc
+        sc.collection.objects.link(o)
+        extras.append(o)
+        return o
+
+    cam = add("Cam", bpy.data.cameras.new("Cam"), c + Vector((.75, .95, .42)) * size)
+    cam.data.lens = 50
+    cam.data.clip_end = size * 20
+    cam.rotation_euler = (c - cam.location).to_track_quat("-Z", "Y").to_euler()
+    sc.camera = cam
+    for loc, watts, s in (((.8, 1.2, 1.4), 90, 1.2), ((-1.4, .3, 1.), 45, 1.6), ((.2, -1.4, 1.1), 60, .8)):
+        l = bpy.data.lights.new("L", "AREA")
+        l.energy, l.size = watts * size * size / 4, s * size
+        o = add("L", l, c + Vector(loc) * size)
+        o.rotation_euler = (c - o.location).to_track_quat("-Z", "Y").to_euler()
+    g = bpy.data.meshes.new("Ground")
+    r = size * 6
+    g.from_pydata([(-r, -r, lo.z), (r, -r, lo.z), (r, r, lo.z), (-r, r, lo.z)], [], [(0, 1, 2, 3)])
+    g.materials.append(material("Preview_Ground", (.18, .19, .2), .45))
+    add("Ground", g, (0, 0, 0))
+    w = bpy.data.worlds.new("W")
+    w.use_nodes = True
+    bg = next(n for n in w.node_tree.nodes if n.type == "BACKGROUND")
+    bg.inputs[0].default_value, bg.inputs[1].default_value = (.6, .7, .85, 1), .35
+    sc.world = w
+    hidden = [o for o in sc.objects if o.name.endswith("-col")]
+    for o in hidden:
+        o.hide_render = True
+    sc.render.engine = "CYCLES"
+    sc.cycles.device, sc.cycles.samples, sc.cycles.use_denoising = "CPU", 48, True
+    sc.render.resolution_x, sc.render.resolution_y = 1280, 720
+    sc.render.image_settings.file_format = "PNG"
+    sc.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    for o in extras:
+        bpy.data.objects.remove(o, do_unlink=True)
+
+
+def finish(out, info=None):
+    """Check the budget, render, export LOD0 + LOD1 and write a report."""
+    objs = meshes()
+    if not objs:
+        sys.exit("nothing was modelled")
+    decimate(objs, MAX_LOD0)
+    n0 = tris(objs)
+    if n0 > MAX_LOD0:
+        sys.exit(f"LOD0 has {n0} triangles, limit {MAX_LOD0}")
+    preview(out + "_preview.png")
+    export(out + "_LOD0.glb")
+    decimate(objs, min(MAX_LOD1, max(n0 // 3, 500)))
+    n1 = tris(objs)
+    export(out + "_LOD1.glb")
+    lo, hi = bounds(objs)
+    report = dict(info or {}, lod0_tris=n0, lod1_tris=n1, size_m=[round(x, 3) for x in hi - lo],
+                  objects=[o.name for o in bpy.context.scene.objects])
+    if not all(math.isfinite(x) for x in report["size_m"]):
+        sys.exit("invalid geometry")
+    json.dump(report, open(out + "_report.json", "w"), indent=1)
+    print(json.dumps(report))

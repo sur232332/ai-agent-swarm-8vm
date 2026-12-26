@@ -1,0 +1,94 @@
+name: 8-VM Agent Swarm
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_mode:
+        description: What the 8 VMs should do
+        type: choice
+        required: true
+        default: 3d_gen
+        options: [3d_gen, video_render, multi_agent_code, noca_test]
+      prompt_task:
+        description: Task prompt
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  swarm:
+    name: VM ${{ matrix.vm_id }} (${{ inputs.task_mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        vm_id: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      VM_ID: ${{ matrix.vm_id }}
+      TASK_MODE: ${{ inputs.task_mode }}
+      # Passed through the environment, never pasted into a shell line.
+      PROMPT_TASK: ${{ inputs.prompt_task }}
+      GEMINI_MODEL: gemini-2.5-flash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Staggered start (Gemini free-tier rate limit)
+        run: sleep $(( (VM_ID - 1) * 5 ))
+
+      - name: Find free ports
+        id: ports
+        run: python3 scripts/find_free_ports.py
+
+      - uses: actions/setup-node@v7
+        if: inputs.task_mode == 'video_render'
+        with:
+          node-version: 22
+
+      - name: Install uv
+        run: |
+          python3 -m pip install --quiet --break-system-packages uv
+          mkdir -p output
+
+      - name: 3d_gen - Blender + carKit / image-to-3D
+        if: inputs.task_mode == '3d_gen'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: bash scripts/mode_3d.sh
+
+      - name: video_render - TTS + auto-editor + Remotion + FFmpeg
+        if: inputs.task_mode == 'video_render'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: bash scripts/mode_video.sh
+
+      - name: multi_agent_code - agents in git worktrees + T-Zero
+        if: inputs.task_mode == 'multi_agent_code'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: bash scripts/mode_code.sh
+
+      - name: noca_test - Xvfb + NVIDIA NOCA
+        if: inputs.task_mode == 'noca_test'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MAIN_PORT: ${{ steps.ports.outputs.MAIN_PORT }}
+          MCP_PORT: ${{ steps.ports.outputs.MCP_PORT }}
+          UI_PORT: ${{ steps.ports.outputs.UI_PORT }}
+          SANDBOX_PORT: ${{ steps.ports.outputs.SANDBOX_PORT }}
+        run: bash scripts/mode_noca.sh
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm_${{ matrix.vm_id }}_${{ inputs.task_mode }}
+          path: output/vm_${{ matrix.vm_id }}_*
+          if-no-files-found: warn
+          retention-days: 7

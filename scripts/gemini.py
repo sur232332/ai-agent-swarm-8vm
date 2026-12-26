@@ -1,0 +1,66 @@
+"""Tiny Gemini REST client: retries 429/5xx, falls back when a model is retired."""
+import json
+import os
+import random
+import re
+import time
+import urllib.error
+import urllib.request
+
+BASE = os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
+MODELS = list(dict.fromkeys(
+    [os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]))
+ATTEMPTS = 5
+
+
+class GeminiError(RuntimeError):
+    pass
+
+
+def available():
+    return bool(os.environ.get("GEMINI_API_KEY"))
+
+
+def _call(model, body):
+    req = urllib.request.Request(
+        f"{BASE}/models/{model}:generateContent", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        data = json.load(r)
+    try:
+        return "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+    except (KeyError, IndexError):
+        raise GeminiError(f"{model} returned no text: {json.dumps(data)[:300]}")
+
+
+def ask(prompt, system=None, as_json=False):
+    if not available():
+        raise GeminiError("GEMINI_API_KEY is not set")
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+    if system:
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    if as_json:
+        body["generationConfig"] = {"responseMimeType": "application/json"}
+    last = None
+    for model in MODELS:
+        for attempt in range(ATTEMPTS):
+            try:
+                text = _call(model, body)
+                if not as_json:
+                    return text
+                return json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip()))
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode(errors="replace")
+                last = f"{model}: HTTP {e.code} {detail[:300]}"
+                if e.code == 404:
+                    print(f"[gemini] {model} unavailable, trying the next model", flush=True)
+                    break
+                if e.code != 429 and e.code < 500:
+                    raise GeminiError(last)
+                hint = re.search(r'"retryDelay":\s*"(\d+)', detail)
+                wait = min(int(hint.group(1)) + 1 if hint else 5 * 2 ** attempt, 65)
+            except (json.JSONDecodeError, GeminiError, OSError) as e:
+                last, wait = f"{model}: {e}", 3
+            print(f"[gemini] {last[:160]} - retry in {wait}s", flush=True)
+            time.sleep(wait + random.random() * 3)
+    raise GeminiError(f"all models failed; last error: {last}")
