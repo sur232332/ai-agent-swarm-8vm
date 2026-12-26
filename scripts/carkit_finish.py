@@ -69,10 +69,10 @@ junk = {g for g in hull["geom_interior"] + hull["geom_unused"] if isinstance(g, 
 bmesh.ops.delete(b, geom=list(junk), context="VERTS")
 bmesh.ops.dissolve_limit(b, angle_limit=.2, verts=b.verts, edges=b.edges)
 bmesh.ops.triangulate(b, faces=b.faces)
-me = bpy.data.meshes.new("Body-colonly")
+me = bpy.data.meshes.new("Collider-colonly")
 b.to_mesh(me)
 b.free()
-col = bpy.data.objects.new("Body-colonly", me)
+col = bpy.data.objects.new("Collider-colonly", me)
 bpy.context.collection.objects.link(col)
 for name, o in final.items():
     if o is not body:

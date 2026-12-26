@@ -33,13 +33,16 @@ def car_plan(raw, style):
             "paint": paint if re.fullmatch(r"#[0-9a-f]{6}", paint) else COLORS[VM - 1]}
 
 
+def named_style():
+    words = {"wagon": r"wagon|suv|jeep|универсал", "hatch": r"hatch|хэтч", "coupe": r"coupe|купе", "saloon": r"sedan|saloon|taxi|lada|vaz|седан"}
+    return next((k for k, w in words.items() if re.search(w, PROMPT.lower())), None)
+
+
 def offline():
     if not re.search(CAR, PROMPT, re.I):
         sys.exit("This prompt is not a car, and other models need the GEMINI_API_KEY secret.")
     rng = random.Random(f"{PROMPT}{VM}")
-    low = PROMPT.lower()
-    words = {"wagon": r"wagon|suv|jeep|универсал", "hatch": r"hatch|хэтч", "coupe": r"coupe|купе", "saloon": r"sedan|saloon|taxi|lada|vaz|седан"}
-    style = next((k for k, w in words.items() if re.search(w, low)), list(STYLES)[(VM - 1) % len(STYLES)])
+    style = named_style() or list(STYLES)[(VM - 1) % len(STYLES)]
     return car_plan({k: v * rng.uniform(.96, 1.04) for k, v in parameters(style).items() if k in DIMS[:3]}, style)
 
 
@@ -52,7 +55,11 @@ def online():
         + json.dumps({k: {d: parameters(k)[d] for d in DIMS} for k in STYLES}) + "}.\n"
         'Otherwise return {"kind":"prop","brief":"detailed modelling brief: parts, real dimensions in metres, PBR materials"}.', as_json=True)
     if raw.get("kind") == "car":
-        return car_plan(raw, raw.get("style") if raw.get("style") in STYLES else "saloon")
+        style = raw.get("style") if raw.get("style") in STYLES else "saloon"
+        if not named_style():                          # Gemini gives everyone the same body: share the styles out here
+            mine = list(STYLES)[(VM - 1) % len(STYLES)]
+            raw, style = (raw if mine == style else {"paint": raw.get("paint")}), mine
+        return car_plan(raw, style)
     return {"kind": "prop", "brief": str(raw.get("brief") or PROMPT)}
 
 
