@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Headless Blender (bpy module). Image URL in the prompt -> TripoSR; otherwise carKit / Gemini-written bpy.
+# Headless Blender (bpy module). Image URL in the prompt -> TripoSR; car -> carKit; anything else -> Gemini-written bpy.
 set -euo pipefail
 OUT="$PWD/output"; S="$PWD/scripts"
 sudo apt-get update -qq
@@ -26,10 +26,18 @@ if [ -n "$URL" ]; then
      --device cpu --mc-resolution 192 --foreground-ratio "$RATIO" --model-save-format glb --output-dir "$RUNNER_TEMP/tsr_out")
   env -u GEMINI_API_KEY "$BPY" "$S/finish_mesh.py" "$RUNNER_TEMP/tsr_out/0/mesh.glb" "$OUT/vm_${VM_ID}_image3d"
 else
-  python3 "$S/plan_3d.py" "$RUNNER_TEMP/plan.json"
+  # carKit (MIT, https://github.com/octopodas/carKit) at the commit in carkit.ref
+  KIT="$RUNNER_TEMP/carKit"; git init -q "$KIT"
+  git -C "$KIT" fetch -q --depth 1 https://github.com/octopodas/carKit.git "$(cat carkit.ref)"
+  git -C "$KIT" checkout -q FETCH_HEAD
+  python3 "$S/plan_3d.py" "$RUNNER_TEMP/plan.json" "$KIT"
   KIND=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['kind'])" "$RUNNER_TEMP/plan.json")
   if [ "$KIND" = car ]; then
-    env -u GEMINI_API_KEY "$BPY" "$S/carkit.py" "$RUNNER_TEMP/plan.json" "$OUT/vm_${VM_ID}_car"
+    unset GEMINI_API_KEY                               # nothing below needs the key
+    (cd "$KIT" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent)
+    printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$BPY" "$S/blender_shim.py" > "$RUNNER_TEMP/blender"; chmod +x "$RUNNER_TEMP/blender"
+    BLENDER="$RUNNER_TEMP/blender" "$BPY" "$S/carkit_build.py" "$KIT" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/draft.glb"
+    "$BPY" "$S/carkit_finish.py" "$RUNNER_TEMP/draft.glb" "$RUNNER_TEMP/plan.json" "$OUT/vm_${VM_ID}_car"
   else
     python3 "$S/prop_agent.py" "$BPY" "$RUNNER_TEMP/plan.json" "$OUT/vm_${VM_ID}_prop"
   fi
