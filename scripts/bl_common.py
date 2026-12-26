@@ -72,7 +72,13 @@ def preview(path):
         extras.append(o)
         return o
 
-    cam = add("Cam", bpy.data.cameras.new("Cam"), c + Vector((.95, 1.2, .5)) * size)
+    # Back off just far enough that every corner of the bounding box is inside the 16:9 frame.
+    view = Vector((.95, 1.2, .5)).normalized()
+    into = view.to_track_quat("Z", "Y").inverted()
+    tx, ty = 18 / 50, 18 / 50 * 9 / 16
+    corners = [into @ (Vector((x, y, z)) - c) for x in (lo.x, hi.x) for y in (lo.y, hi.y) for z in (lo.z, hi.z)]
+    dist = max(q.z + max(abs(q.x) / tx, abs(q.y) / ty) for q in corners) * 1.08
+    cam = add("Cam", bpy.data.cameras.new("Cam"), c + view * dist)
     cam.data.lens = 50
     cam.data.clip_end = size * 20
     cam.rotation_euler = (c - cam.location).to_track_quat("-Z", "Y").to_euler()
