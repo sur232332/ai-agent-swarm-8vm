@@ -26,7 +26,7 @@ for attempt in range(1, 5):
     with open(script, "w") as f:
         f.write(code)
     runner = ("import sys,runpy;sys.path.insert(0,sys.argv[1]);import bl_common as bl;bl.reset();"
-              "runpy.run_path(sys.argv[2])['build']();import bpy;bpy.context.view_layer.update();bl.finish(sys.argv[3])")
+              "runpy.run_path(sys.argv[2])['build']();bl.ground();bl.add_collider();bl.finish(sys.argv[3])")
     try:
         r = subprocess.run([bpy_python, "-c", runner, here, script, out], env=CLEAN, text=True, capture_output=True, timeout=600)
         log, ok = r.stdout + r.stderr, r.returncode == 0

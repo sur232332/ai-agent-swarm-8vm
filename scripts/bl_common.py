@@ -7,6 +7,7 @@ import bpy
 from mathutils import Vector
 
 MAX_LOD0, MAX_LOD1 = 38000, 20000
+COL = ("-col", "-colonly")
 
 
 def reset():
@@ -29,7 +30,7 @@ def material(name, color, rough=.5, metal=0., coat=0., emit=0.):
 
 
 def meshes():
-    return [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.endswith("-col")]
+    return [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.endswith(COL)]
 
 
 def tris(objs):
@@ -44,6 +45,64 @@ def tris(objs):
 def bounds(objs):
     pts = [o.matrix_world @ Vector(c) for o in objs for c in o.bound_box]
     return Vector(map(min, zip(*pts))), Vector(map(max, zip(*pts)))
+
+
+def ground():
+    """Put the model on Z = 0, centred on X/Y."""
+    bpy.context.view_layer.update()
+    lo, hi = bounds(meshes())
+    move = Vector((-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, -lo.z))
+    for o in bpy.context.scene.objects:
+        if o.parent is None:
+            o.matrix_world.translation += move
+    bpy.context.view_layer.update()
+
+
+def add_collider(limit=32):
+    """One physics-only mesh ("-colonly": invisible StaticBody3D in Godot): a box per separate part, so open
+    shapes such as shelters stay walkable. A part that would fill the interior keeps its own triangles."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    lo, hi = bounds(meshes())
+    whole = max((hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z), 1e-9)
+    parts = []
+    for o in meshes():
+        ev = o.evaluated_get(dg)
+        me = ev.to_mesh()
+        co = [o.matrix_world @ v.co for v in me.vertices]
+        root = list(range(len(co)))
+
+        def find(i):
+            while root[i] != i:
+                root[i] = root[root[i]]
+                i = root[i]
+            return i
+        for e in me.edges:
+            root[find(e.vertices[0])] = find(e.vertices[1])
+        groups = {}
+        for p in me.polygons:
+            groups.setdefault(find(p.vertices[0]), []).append(tuple(p.vertices))
+        for faces in groups.values():
+            pts = [co[i] for f in faces for i in f]
+            a, b = Vector(map(min, zip(*pts))), Vector(map(max, zip(*pts)))
+            if max(b - a) >= .25:
+                parts.append(((b - a).length, a, b, faces, co))
+        ev.to_mesh_clear()
+    parts.sort(key=lambda t: -t[0])
+    verts, polys = [], []
+    for _, a, b, faces, co in parts[:limit]:
+        n, d = len(verts), b - a
+        if d.x * d.y * d.z > .25 * whole and len(faces) > 6:
+            index = {v: n + k for k, v in enumerate(dict.fromkeys(i for f in faces for i in f))}
+            verts += [co[v] for v in index]
+            polys += [tuple(index[i] for i in f) for f in faces]
+        else:
+            verts += [(x, y, z) for x in (a.x, b.x) for y in (a.y, b.y) for z in (a.z, b.z)]
+            polys += [tuple(n + i for i in f) for f in
+                      ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+    if polys:
+        me = bpy.data.meshes.new("Collider-colonly")
+        me.from_pydata(verts, [], polys)
+        bpy.context.collection.objects.link(bpy.data.objects.new("Collider-colonly", me))
 
 
 def decimate(objs, target):
@@ -98,7 +157,7 @@ def preview(path):
     bg = next(n for n in w.node_tree.nodes if n.type == "BACKGROUND")
     bg.inputs[0].default_value, bg.inputs[1].default_value = (.6, .7, .85, 1), .35
     sc.world = w
-    hidden = [o for o in sc.objects if o.name.endswith("-col")]
+    hidden = [o for o in sc.objects if o.name.endswith(COL)]
     for o in hidden:
         o.hide_render = True
     sc.render.engine = "CYCLES"
