@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
 
       - name: Staggered start (Gemini free-tier rate limit)
-        run: sleep $(( (VM_ID - 1) * 5 ))
+        run: sleep $(( (VM_ID - 1) * 20 ))
 
       - name: Find free ports
         id: ports

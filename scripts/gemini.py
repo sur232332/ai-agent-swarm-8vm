@@ -11,6 +11,7 @@ BASE = os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.
 MODELS = list(dict.fromkeys(
     [os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]))
 ATTEMPTS = 5
+DEAD = set()          # models that are retired or out of quota, skipped for the rest of this run
 
 
 class GeminiError(RuntimeError):
@@ -42,7 +43,8 @@ def ask(prompt, system=None, as_json=False):
     if as_json:
         body["generationConfig"] = {"responseMimeType": "application/json"}
     last = None
-    for model in MODELS:
+    for model in [m for m in MODELS if m not in DEAD] or MODELS[-1:]:
+        limited = 0
         for attempt in range(ATTEMPTS):
             try:
                 text = _call(model, body)
@@ -54,9 +56,18 @@ def ask(prompt, system=None, as_json=False):
                 last = f"{model}: HTTP {e.code} {detail[:300]}"
                 if e.code == 404:
                     print(f"[gemini] {model} unavailable, trying the next model", flush=True)
+                    DEAD.add(model)
                     break
                 if e.code != 429 and e.code < 500:
                     raise GeminiError(last)
+                quota = re.findall(r'"quotaId":\s*"([^"]+)"', detail)
+                limited += e.code == 429
+                # A daily quota does not come back by waiting; neither does one that survives two waits.
+                if model != MODELS[-1] and (any("PerDay" in q for q in quota) or limited > 2):
+                    print(f"[gemini] {model} is out of quota {quota}, trying the next model", flush=True)
+                    DEAD.add(model)
+                    break
+                last = f"{model}: HTTP {e.code} {quota or ''} " + " ".join(detail.split())[:200]
                 hint = re.search(r'"retryDelay":\s*"(\d+)', detail)
                 wait = min(int(hint.group(1)) + 1 if hint else 5 * 2 ** attempt, 65)
             except (json.JSONDecodeError, GeminiError, OSError) as e:
