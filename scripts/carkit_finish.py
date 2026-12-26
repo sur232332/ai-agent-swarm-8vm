@@ -52,6 +52,13 @@ body = final["Body"]
 axle = final["Wheel_FL"].location.z
 if not (final["Wheel_FL"].location.y > 0 > final["Wheel_RL"].location.y and final["Wheel_FL"].location.x < 0):
     sys.exit("the car faces the wrong way")
+lo, hi = bl.bounds(bl.meshes())
+size, want = hi - lo, plan["body"]
+wheelbase = final["Wheel_FL"].location.y - final["Wheel_RL"].location.y
+for name, got, target, extra in (("length", size.y, want["length"], .15), ("width", size.x, want["width"], .45),
+                                 ("height", size.z, want["height"], .03), ("wheelbase", wheelbase, want["wheelbase"], .002)):
+    if not -.03 <= got - target <= extra:
+        sys.exit(f"{name} is {got:.3f} m, planned {target:.3f} m")
 
 b = bmesh.new()                                        # convex hull, strictly above the axles
 for v in body.data.vertices:
@@ -72,4 +79,4 @@ for name, o in final.items():
         o.parent = body
         o.matrix_parent_inverse = body.matrix_world.inverted()
 bl.finish(out, {"source": "carKit " + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "carkit.ref")).read().strip()[:7],
-                "style": plan["style"], "paint": plan["paint"], "dimensions": plan["dimensions"]})
+                "style": plan["style"], "paint": plan["paint"], "dimensions": plan["body"]})
